@@ -1,0 +1,4 @@
+{question}
+
+Answer the question using the provided visual evidence.
+Return your reasoning in <think>...</think> and the final option letter in \boxed{{LETTER}}.

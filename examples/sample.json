@@ -1,0 +1,20 @@
+[
+  {
+    "id": "vitar-16k-train-00000-of-00003-000000",
+    "dataset": "ViTAR-16K",
+    "image": "vitar-16k-000000.jpg",
+    "question": "What is the type of tumor at image coordinates (0.4, 0.55)?",
+    "options": [
+      "Glioma",
+      "Meningioma",
+      "Pituitary",
+      "Other normal area"
+    ],
+    "source": {
+      "dataset": "jline/ViTAR-16K",
+      "split": "train",
+      "shard": "train-00000-of-00003.parquet",
+      "row": 0
+    }
+  }
+]

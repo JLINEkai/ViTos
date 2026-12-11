@@ -1,0 +1,21 @@
+ViToS inference reference release
+
+The grounding and token-merging implementations in vitos/grounding.py and
+vitos/token_merging.py are adapted from the ViToS research implementation,
+which builds on veRL / EasyR1. The original source carries:
+Copyright 2024 Bytedance Ltd. and/or its affiliates
+and an Apache License, Version 2.0 header, retained in the adapted modules.
+
+The inference adapter is a separate implementation
+using the installed Hugging Face Transformers Qwen2.5-VL model interface.
+
+Upstream projects:
+https://github.com/volcengine/verl
+https://github.com/hiyouga/EasyR1
+https://github.com/huggingface/transformers
+https://github.com/QwenLM/Qwen2.5-VL
+
+Dependencies and pretrained model weights have their own licenses and attribution.
+No model weights or full medical datasets are included. The bundled example image
+and question are from jline/ViTAR-16K (CC BY-NC 4.0), separate from the code's
+Apache-2.0 license. See examples/SOURCE.md for source attribution and modifications.

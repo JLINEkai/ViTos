@@ -1,0 +1,6 @@
+{question}
+
+Analyze the image and reason about the question. Identify the region relevant to the answer.
+Use normalized bounding-box coordinates in [0, 1], with x1 < x2 and y1 < y2.
+Return your reasoning in <think>...</think>, then a JSON list of boxes inside
+<bbox>[[x1, y1, x2, y2]]</bbox>, then the final option letter in \boxed{{LETTER}}.
