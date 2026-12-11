@@ -12,7 +12,6 @@
 
 </div>
 
-> 📦 **Public release:** Visual token pruning, token merging, and two-stage inference. Training workflows, offline visual-token precomputation, evaluation scripts, and model weights are not included.
 
 <a id="overview"></a>
 
