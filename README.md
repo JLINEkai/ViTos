@@ -126,9 +126,6 @@ Answer and bbox annotations are not needed. Additional input fields are ignored 
 
 The dataset is available at [**jline/ViTAR-16K**](https://huggingface.co/datasets/jline/ViTAR-16K). See the dataset card for usage and license information. The bundled image and question are attributed in [examples/SOURCE.md](examples/SOURCE.md).
 
-<p align="center">
-  <img src="examples/vitar-16k-000000.jpg" alt="Bundled ViTAR-16K example" width="224">
-</p>
 
 To prepare more inputs, download the Parquet shards and export images and questions:
 
