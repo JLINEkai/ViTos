@@ -28,6 +28,10 @@ This repository exposes the inference components of ViToS. At inference time, th
 
 ## 🧠 Method overview
 
+<p align="center">
+  <img src="assets/framework.png" alt="ViToS framework" width="100%">
+</p>
+
 ### ✨ Key features
 
 - **Evidence localization:** generate normalized bounding boxes for the image region relevant to the question.
@@ -48,6 +52,7 @@ ViToS/
 │   ├── demo.py            # Inference CLI
 │   ├── prepare_data.py    # Parquet to inference inputs
 │   └── prompts/          # Localization and reasoning templates
+├── assets/framework.png  # ViToS framework figure
 ├── examples/             # Example input, image, and attribution
 ├── tests/                # Implementation correctness tests
 ├── pyproject.toml

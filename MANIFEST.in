@@ -2,3 +2,4 @@ include README.md LICENSE NOTICE requirements.txt
 recursive-include examples *.json *.png *.jpg *.md
 recursive-include tests *.py
 recursive-include vitos/prompts *.txt
+recursive-include assets *.png
