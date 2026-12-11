@@ -10,11 +10,11 @@
 
 **ViToS** (**Vi**sual **To**ken-**S**parse reasoning) is a dual-stream reinforcement learning framework for efficient and evidence-grounded medical multimodal reasoning.
 
-
-
 </div>
 
-> 🚧 **Release status:** The codebase is actively being organized. Additional training, inference, documentation, and reproducibility resources will be released over the coming weeks.
+> 📦 **Public release:** Visual token pruning, token merging, and two-stage inference. Training workflows, offline visual-token precomputation, evaluation scripts, and model weights are not included.
+
+<a id="overview"></a>
 
 ## 🔍 Overview
 
@@ -25,52 +25,48 @@ ViToS reformulates visual token pruning (VTP) as a **policy-guided evidence sele
 1. **Localization branch** — predicts spatial grounding for the evidence relevant to the question.
 2. **Token-sparse reasoning branch** — converts the predicted grounding into a compact visual-token representation and performs complete medical reasoning using the selected evidence.
 
-The two branches are coupled: localization determines which evidence is available to sparse reasoning, while downstream reasoning quality provides a learning signal for evidence selection. ViToS addresses this dependency with **cross-feedback sequential optimization**, reducing gradient conflict and improving convergence of the shared policy model.
+This repository exposes the inference components of ViToS. At inference time, the localization branch identifies relevant evidence, and the reasoning branch answers the question using a compact visual-token representation. Both stages use the same model checkpoint.
 
 ## 🧠 Method overview
 
-<p align="center">
-  <img src="framework.png" alt="ViToS dual-stream reinforcement learning framework" width="100%">
-</p>
-
 ### ✨ Key features
 
-- **Policy-guided VTP:** visual evidence selection is learned as part of the reasoning policy instead of being a fixed preprocessing heuristic.
-- **Dual-stream learning:** one shared policy supports spatial localization and downstream token-sparse reasoning.
-- **Grounding-aware sparsification:** predicted bounding boxes are mapped to the visual-token grid, retaining question-relevant regions for the next reasoning pass.
-- **Cross-feedback sequential optimization:** the two coupled objectives are optimized in sequence to stabilize shared-policy learning.
-- **End-to-end RL training:** accuracy, output format, grounding quality, and cascaded reasoning signals are integrated into the training workflow.
-- **Distributed training stack:** Ray, FSDP, vLLM, and GRPO are used for scalable multimodal RL training.
+- **Evidence localization:** generate normalized bounding boxes for the image region relevant to the question.
+- **Grounding-aware token pruning:** map the predicted region to the visual-token grid and select its tokens.
+- **Similarity-based token merging:** aggregate the remaining visual tokens into the selected tokens using cosine similarity.
+- **Two-stage inference:** reuse the encoded image features for localization and sparse reasoning.
+- **Standalone implementation:** run with Hugging Face Transformers and a Qwen2.5-VL-compatible checkpoint, such as Lingshu-7B.
 
 ## 🗂️ Repository layout
 
 ```text
 ViToS/
-├── data/                              # Parquet shards, JSON annotations, images, embeddings
-├── examples/
-│   ├── grounding.yaml                # Main ViToS training configuration
-│   ├── grounding_train_stage1.sh     # Localization-stage launcher
-│   ├── grounding_train_stage2.sh     # Token-sparse reasoning launcher
-│   ├── format_prompt/                 # Prompt templates
-│   └── reward_function/              # Accuracy, format, and grounding rewards
-├── scripts/
-│   └── convert_hf_parquet_to_train_json.py
-├── verl/
-│   ├── trainer/                       # Dual-stage RL dataflow and optimization
-│   ├── workers/                       # FSDP and rollout workers
-│   └── utils/                         # Dataset and multimodal utilities
-├── process_visual_token_pretrain.py  # Full-image visual-token precomputation
-└── requirements.txt
+├── vitos/
+│   ├── grounding.py       # Bbox parsing and token selection
+│   ├── token_merging.py   # Cosine assignment and feature aggregation
+│   ├── model_adapter.py   # Cached features for native Qwen2.5-VL
+│   ├── inference.py       # Two-stage inference
+│   ├── demo.py            # Inference CLI
+│   ├── prepare_data.py    # Parquet to inference inputs
+│   └── prompts/          # Localization and reasoning templates
+├── examples/             # Example input, image, and attribution
+├── tests/                # Implementation correctness tests
+├── pyproject.toml
+├── requirements.txt
+├── LICENSE
+└── NOTICE
 ```
+
+<a id="installation"></a>
 
 ## ⚙️ Installation
 
 ### 🧩 Requirements
 
-- Python 3.11 or newer
-- CUDA-capable NVIDIA GPUs
-- A CUDA-compatible PyTorch installation
-
+- Python 3.10 or newer.
+- Matching PyTorch and torchvision builds within the ranges in [requirements.txt](requirements.txt).
+- **Transformers 4.52.3**, pinned to the model adapter's interface.
+- A GPU with sufficient memory to load the complete 7B checkpoint on one device.
 
 ### 🚀 Set up the environment
 
@@ -83,182 +79,164 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 ```
 
-Install PyTorch for the CUDA version available on your machine, then install ViToS and its remaining dependencies:
+Install matching PyTorch and torchvision builds for your device, then install the public package from the directory containing `pyproject.toml`:
 
 ```bash
-pip install -e .
+python -m pip install -e .
 ```
 
-> `flash-attn`, vLLM, and PyTorch must be mutually compatible with the installed CUDA toolkit. Installing PyTorch first generally makes build failures easier to diagnose.
+The inference implementation uses PyTorch SDPA and Hugging Face Transformers. FlashAttention, vLLM, and Ray are not required.
+
+### 🩺 Model
+
+The examples use [**lingshu-medical-mllm/Lingshu-7B**](https://huggingface.co/lingshu-medical-mllm/Lingshu-7B). Its Qwen2.5-VL architecture matches the model family supported by this adapter. Pass the Hugging Face model ID directly to `--model`, or provide a local Hugging Face-format checkpoint directory.
+
+The public Lingshu-7B weights are a base model for running this interface; they are not a released ViToS checkpoint. The checkpoint must emit the expected normalized bbox format to activate token pruning. If localization fails, the second stage uses full-image features and records the fallback. Architecture compatibility alone does not establish localization quality or reproduce the paper's results.
+
+<a id="data-preparation"></a>
 
 ## 🗃️ Data preparation
 
-### 🤗 ViTAR-16K dataset
+This step prepares **inference inputs only**: images, questions, and answer options. Visual features are computed once per image during inference and reused in memory across both stages. No offline feature files are needed.
 
-The ViTAR-16K dataset is available on Hugging Face: [**jline/ViTAR-16K**](https://huggingface.co/datasets/jline/ViTAR-16K). Please follow the dataset card for access, usage, and license information. After downloading the Parquet shards into `data/`, use the conversion and preprocessing steps below to prepare the local training layout.
+### 🧾 Input format
 
-### 🧾 Expected annotation format
+Use a JSON list with a unique `id`, a local `image` path, a `question`, and 2–26 ordered `options`. Image paths resolve relative to the JSON file. `dataset` is optional metadata.
 
-ViToS uses a JSON list with one image, question, answer, and one or more normalized bounding boxes per sample:
+The bundled [example](examples/sample.json) can be used immediately:
 
 ```json
 [
   {
-    "image_path": [
-      "data/images/2754.jpg"
-    ],
-    "question": "<image>What is the type of tumor at image coordinates (0.4, 0.55)? A) Glioma B) Meningioma C) Pituitary D) Other normal area",
-    "answer": "C",
-    "bbox": [
-      [
-        0.33,
-        0.50,
-        0.45,
-        0.62
-      ]
-    ]
+    "id": "vitar-example-001",
+    "image": "vitar-16k-000000.jpg",
+    "question": "What is the type of tumor at image coordinates (0.4, 0.55)?",
+    "options": ["Glioma", "Meningioma", "Pituitary", "Other normal area"]
   }
 ]
 ```
 
-The default launchers read:
+Answer and bbox annotations are not needed. Additional input fields are ignored by inference and are not copied to the output.
 
-```text
-data/train_data.json
-```
+### 🤗 ViTAR-16K dataset (optional)
 
-### 🔄 Convert Hugging Face Parquet shards
+The dataset is available at [**jline/ViTAR-16K**](https://huggingface.co/datasets/jline/ViTAR-16K). See the dataset card for usage and license information. The bundled image and question are attributed in [examples/SOURCE.md](examples/SOURCE.md).
 
-If the dataset is stored as Hugging Face Parquet shards with `image`, `question`, `answer`, and `bbox` columns, run:
+<p align="center">
+  <img src="examples/vitar-16k-000000.jpg" alt="Bundled ViTAR-16K example" width="224">
+</p>
 
-```bash
-python scripts/convert_hf_parquet_to_train_json.py
-```
-
-The converter will:
-
-- read `data/train-*.parquet` in shard order;
-- extract embedded image bytes into `data/images/`;
-- deduplicate identical images and resolve filename collisions;
-- add the `<image>` marker when it is absent; and
-- write `data/train_data.json` in the format shown above.
-
-Custom input and output locations can be supplied through CLI arguments:
+To prepare more inputs, download the Parquet shards and export images and questions:
 
 ```bash
-python scripts/convert_hf_parquet_to_train_json.py \
-  --input-dir /path/to/parquet_shards \
-  --pattern 'train-*.parquet' \
-  --output-images data/images \
-  --output-json data/train_data.json \
-  --json-image-prefix data/images
+python -m pip install -e ".[data]"
+
+hf download jline/ViTAR-16K \
+  --repo-type dataset \
+  --include "data/*.parquet" "README.md" \
+  --local-dir data/vitar-hf
+
+python -m vitos.prepare_data \
+  --input-dir data/vitar-hf/data \
+  --output-dir data/vitar \
+  --max-samples 100
 ```
 
-## 🧮 Precompute visual tokens
+The converter extracts and deduplicates images, separates the inline options, and writes `samples.json` plus source metadata. It does not read or export answer or bbox annotations. Use `--max-samples 0` to export all rows, and choose a new output directory for each conversion.
 
-ViToS reuses full-image visual embeddings while constructing grounding-aware sparse token sequences. Precompute embeddings with the same model and image-resolution settings that will be used during training:
+```text
+data/vitar/
+├── samples.json        # Inference input manifest
+├── source.json         # Dataset provenance
+└── images/             # Extracted images
+```
+
+<a id="running"></a>
+
+## 🚀 Running
+
+### Single-example inference
+
+Run both stages using Lingshu-7B and the bundled example:
 
 ```bash
-python process_visual_token_pretrain.py \
-  --data-dir data \
-  --model-path /path/to/Lingshu-7B \
-  --output-dir data/embeddings \
-  --max-samples 0
+python -m vitos.demo \
+  --model lingshu-medical-mllm/Lingshu-7B \
+  --input examples/sample.json \
+  --output outputs/example.jsonl
 ```
 
-`--max-samples 0` processes the complete dataset. The script default is intentionally limited to 100 rows for a quick preprocessing check.
+The model and processor are downloaded on first use through Hugging Face. To use an existing local checkpoint, replace the model ID with its directory:
 
-The current preprocessing utility reads local Parquet shards and expects the embedded image column to be named `image`. It writes one rank-2 tensor per unique image:
-
-```text
-data/embeddings/<image-stem>_visual.pt
+```bash
+python -m vitos.demo \
+  --model /path/to/Lingshu-7B \
+  --input examples/sample.json \
+  --output outputs/local_example.jsonl
 ```
 
-Training verifies that every embedding has the visual-token count expected from the image grid. Use the same values for `--model-path`, `--min-pixels`, and `--max-pixels` during preprocessing and training.
+### Inference on prepared inputs
 
-The resulting data directory should look like:
+After the optional dataset conversion:
 
-```text
-data/
-├── train-00000-of-00003.parquet
-├── train-00001-of-00003.parquet
-├── train-00002-of-00003.parquet
-├── train_data.json
-├── images/
-│   ├── 1.jpg
-│   └── ...
-└── embeddings/
-    ├── 1_visual.pt
-    ├── ...
-    └── manifest.json
+```bash
+python -m vitos.demo \
+  --model lingshu-medical-mllm/Lingshu-7B \
+  --input data/vitar/samples.json \
+  --output outputs/predictions.jsonl
 ```
 
-## 🎯 Training
+The equivalent installed command is `vitos-demo`. Defaults use `--device cuda --dtype bfloat16`, greedy decoding, and one response per stage. The interface processes one image at a time on a single device. For small-model CPU checks, use `--device cpu --dtype float32`.
 
-ViToS is trained sequentially. Stage 2 resumes from the Stage-1 checkpoint and continues optimization with the grounding-aware token-sparse branch.
+<a id="inference-implementation"></a>
+
+## 🧩 Inference implementation
 
 ### 📍 Stage 1: evidence localization
 
-```bash
-MODEL_PATH=/path/to/Lingshu-7B \
-STAGE1_SAVE_DIR=/path/to/checkpoints/vitos_stage1 \
-bash examples/grounding_train_stage1.sh
+[`ViToSInference.predict`](vitos/inference.py) processes the image and extracts its full visual features once. It generates a localization response using these features and the [localization prompt](vitos/prompts/localization.txt). [`extract_bboxes`](vitos/grounding.py) parses the expected format:
+
+```text
+<bbox>[[x1, y1, x2, y2]]</bbox>
 ```
 
-Stage 1 trains the shared policy to produce structured medical reasoning, normalized evidence boxes, and the final answer. Its reward combines answer accuracy, response-format compliance, grounding overlap, and the cascaded auxiliary reasoning signal.
+Coordinates lie in `[0, 1]`, with `x1 < x2` and `y1 < y2`. A valid block may contain multiple boxes; the first is used for token selection. Missing or invalid boxes trigger full-image features for the second stage.
 
 ### 🧠 Stage 2: token-sparse reasoning
 
-After Stage 1 finishes, launch Stage 2 with the same Stage-1 save directory:
+[`map_bbox_to_tokens`](vitos/grounding.py) selects a rectangle on the post-merger visual grid. [`token_merging`](vitos/token_merging.py) assigns each dropped token to its nearest retained token by cosine similarity and averages the assigned features.
 
-```bash
-MODEL_PATH=/path/to/Lingshu-7B \
-STAGE1_SAVE_DIR=/path/to/checkpoints/vitos_stage1 \
-STAGE2_SAVE_DIR=/path/to/checkpoints/vitos_stage2 \
-bash examples/grounding_train_stage2.sh
-```
+The [model adapter](vitos/model_adapter.py) replaces the image-token span with the compact token count and supplies the cached features to the native Qwen2.5-VL decoder. The original question and options are rendered with the [reasoning prompt](vitos/prompts/reasoning.txt). The first stage's generated answer and reasoning text are not passed to this stage.
 
-By default, the Stage-2 launcher reads `checkpoint_tracker.json` from `STAGE1_SAVE_DIR` and resumes the most recent actor checkpoint. A checkpoint can also be selected explicitly:
-
-```bash
-MODEL_PATH=/path/to/Lingshu-7B \
-STAGE1_CHECKPOINT_PATH=/path/to/stage1/checkpoint \
-STAGE2_SAVE_DIR=/path/to/checkpoints/vitos_stage2 \
-bash examples/grounding_train_stage2.sh
-```
-
-Stage 2 uses the first-round grounding to select and merge visual tokens, then optimizes complete reasoning and answer generation over the compact visual representation.
-
-
+The visual encoder runs once. Pruning reduces the visual sequence used by the second language-model pass; it does not reduce the initial visual encoding work. Model instances are intended for sequential use, with one still image per sample.
 
 ## 🩹 Troubleshooting
 
-### 🔎 `Visual embedding not found`
+### Missing or invalid bbox
 
-Run preprocessing with `--max-samples 0`. Image stems in `train_data.json` must match the corresponding `<image-stem>_visual.pt` filenames.
+Inspect `localization_response` and `fallback_reason`. The parser expects a single `<bbox>...</bbox>` block containing a JSON list of normalized boxes. Lingshu-7B may need a suitable checkpoint to follow this format consistently; an invalid box keeps full-image features for the second stage.
 
-### ⚠️ Visual embedding/image token-count mismatch
+### CUDA out of memory
 
-Preprocessing and training must use the same model processor, `min_pixels`, `max_pixels`, and image files. Regenerate the embeddings after changing any of them.
+The complete model must fit on one device. Reduce `--max-pixels` to limit visual tokens and `--max-new-tokens` to limit generation length. Keep `--max-pixels` at least as large as `--min-pixels`. This implementation does not shard the model across devices.
 
-### 💾 Stage-2 checkpoint tracker not found
+### Transformers interface mismatch
 
-Set `STAGE1_SAVE_DIR` to the Stage-1 output directory, or pass `STAGE1_CHECKPOINT_PATH` explicitly.
+Use the pinned `transformers==4.52.3`. The cached-feature adapter depends on that version's Qwen2.5-VL model interface.
 
-### 🖥️ CUDA, FlashAttention, or vLLM installation errors
+### Output file already exists
 
-Check that PyTorch, CUDA, FlashAttention, and vLLM were built for compatible versions. These packages are sensitive to CUDA and compiler mismatches.
+Choose a new `--output` filename. Completed rows are written incrementally; an interrupted file may contain only part of the input manifest.
 
 ## 🧑‍💻 Development
 
-```
-
-The launch scripts can be checked without starting training:
+Run the implementation correctness tests:
 
 ```bash
-bash -n examples/grounding_train_stage1.sh
-bash -n examples/grounding_train_stage2.sh
+python -m unittest discover -s tests -v
 ```
+
+The model adapter tests use a tiny randomly initialized Qwen2.5-VL model and require no checkpoint download. Parquet conversion tests require the optional `data` dependencies. These tests check code behavior, including feature reuse and the handoff between stages.
 
 ## 📚 Citation
 
@@ -275,4 +253,6 @@ If you find ViToS useful, please cite:
 
 ## 🙏 Acknowledgements
 
-ViToS uses a veRL-style distributed reinforcement learning stack and builds on the open-source PyTorch, Hugging Face Transformers, Ray, FSDP, and vLLM ecosystems. Source files derived from upstream projects retain their original copyright and license notices.
+This release builds on PyTorch, Hugging Face Transformers, Qwen2.5-VL, and [Lingshu](https://huggingface.co/lingshu-medical-mllm/Lingshu-7B). The grounding and token-merging utilities are adapted from the ViToS research implementation. Source files derived from upstream projects retain their original copyright and license notices; see [NOTICE](NOTICE).
+
+Code is distributed under [Apache-2.0](LICENSE). Dependencies and model weights retain their respective licenses. The bundled ViTAR-16K example is separately covered by **CC BY-NC 4.0**; see [example attribution](examples/SOURCE.md).
